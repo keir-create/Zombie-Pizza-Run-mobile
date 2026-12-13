@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Zombie Pizza Run</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#10151b;color:#fff;font-family:system-ui,Arial;touch-action:none}
+#wrap{position:relative;width:100%;height:100%;display:grid;place-items:center;background:#10151b}
+canvas{width:100%;height:100%;object-fit:contain;image-rendering:pixelated;image-rendering:crisp-edges;background:#50704e}
+#hud{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;gap:7px;pointer-events:none}
+.pill{background:#171c23ed;border:2px solid #68747b;border-radius:5px;padding:6px 9px;font-weight:900;font-size:clamp(11px,2vw,16px);box-shadow:3px 3px 0 #0008}
+#msg{position:absolute;top:54px;left:50%;transform:translateX(-50%);padding:6px 10px;background:#171c23e8;border:2px solid #e8c45d;border-radius:4px;font-size:clamp(11px,2vw,15px);font-weight:800;text-align:center;white-space:nowrap;max-width:94%;overflow:hidden}
+#controls{position:absolute;bottom:15px;left:0;right:0;display:flex;justify-content:space-between;align-items:end;padding:0 18px;pointer-events:none}
+#dpad{display:grid;grid-template-columns:48px 48px 48px;grid-template-rows:48px 48px 48px;gap:4px;pointer-events:auto}
+.ctrl{border:2px solid #d7dce0;background:#202a32eF;color:#fff;border-radius:7px;font-size:22px;font-weight:1000;box-shadow:0 4px 0 #090d11;touch-action:none;user-select:none}
+.ctrl:active,.ctrl.active{background:#e4b73e;color:#1b1b1b;transform:translateY(3px);box-shadow:0 1px 0 #090d11}
+#up{grid-column:2;grid-row:1}#left{grid-column:1;grid-row:2}#right{grid-column:3;grid-row:2}#down{grid-column:2;grid-row:3}
+#boost{pointer-events:auto;width:83px;height:83px;border-radius:50%;background:#d88728;border:3px solid #ffe4a0;color:#24170b;font-size:15px;line-height:1.1}
+#boost small{display:block;font-size:10px}
+#overlay{position:absolute;inset:0;background:#080d12dc;display:grid;place-items:center;padding:18px}
+#panel{width:min(440px,94vw);background:#202a32;border:3px solid #e6bd50;box-shadow:7px 7px 0 #0009;padding:22px;text-align:center}
+#panel h1{font-size:clamp(27px,7vw,42px);line-height:1.02;color:#ffdc72;margin:0 0 12px;text-shadow:3px 3px #75431c}
+#panel p{line-height:1.45;color:#e8e5d9}
+#start{background:#e6bd50;color:#20180b;border:0;padding:12px 22px;font-weight:1000;font-size:17px;box-shadow:0 4px #8b6421;cursor:pointer}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<div id="wrap">
+<canvas id="game" width="480" height="320"></canvas>
+<div id="hud"><div class="pill" id="level">LEVEL 1</div><div class="pill" id="deliveries">🍕 0 / 2</div><div class="pill" id="health">♥ ♥ ♥</div></div>
+<div id="msg">Find the yellow pizza marker!</div>
+<div id="controls">
+ <div id="dpad">
+  <button class="ctrl" id="up">▲</button><button class="ctrl" id="left">◀</button><button class="ctrl" id="right">▶</button><button class="ctrl" id="down">▼</button>
+ </div>
+ <button class="ctrl" id="boost">BOOST<small>⚡</small></button>
+</div>
+<div id="overlay"><div id="panel"><h1>🍕 ZOMBIE<br>PIZZA RUN</h1><p>Race through the city delivering pizzas. Avoid the zombies and their blaster shots. Every new level gives you a faster car… but the zombies get nastier.</p><p><b>Keyboard:</b> WASD / arrow keys to drive, Space to boost.<br><b>Touch:</b> D-pad + BOOST.</p><button id="start">START DELIVERY</button></div></div>
+</div>
+<script>
+(()=>{
+const c=document.querySelector('#game'),g=c.getContext('2d');g.imageSmoothingEnabled=false;
+const W=480,H=320,world={w:1440,h:1080};
+const $=id=>document.getElementById(id);
+let keys={up:false,down:false,left:false,right:false,boost:false},running=false,level=1,done=0,hp=3,cam={x:0,y:0},zombies=[],shots=[],particles=[],buildings=[],boost=0,cool=0;
+const car={x:32,y:32,a:0,r:8,inv:0};
+let target={x:260,y:32};
+const road=76,block=240;
+function makeCity(){
+ buildings=[];
+ for(let by=0;by<world.h;by+=block)for(let bx=0;bx<world.w;bx+=block){
+  const x=bx+road+9,y=by+road+9,w=block-road-25,h=block-road-25;
+  buildings.push({x,y,w,h,col:['#9a8060','#8b9a83','#a69a7d','#778c82'][(bx/240+by/240)%4]});
+ }
+}
+function blocked(x,y,r){return buildings.some(b=>x+r>b.x&&x-r<b.x+b.w&&y+r>b.y&&y-r<b.y+b.h)}
+function roadPoint(){
+ const vertical=Math.random()<.5;
+ if(vertical)return{x:18+Math.floor(Math.random()*6)*block+Math.random()*40,y:Math.random()*world.h};
+ return{x:Math.random()*world.w,y:18+Math.floor(Math.random()*5)*block+Math.random()*40};
+}
+function newTarget(){let p=roadPoint(),n=0;while(Math.hypot(p.x-car.x,p.y-car.y)<230&&n++<30)p=roadPoint();target=p}
+function spawn(){
+ zombies=[];for(let i=0;i<Math.min(3+level*2,16);i++){let p=roadPoint();if(Math.hypot(p.x-car.x,p.y-car.y)<180)p=roadPoint();zombies.push({...p,a:0,cool:.7+Math.random()*1.4,hp:1+Math.floor((level-1)/4),stun:0})}
+}
+function hud(){$('level').textContent='LEVEL '+level+' · '+(level<3?'CITY CAB':level<6?'TURBO GT':'SUPER CAR');$('deliveries').textContent='🍕 '+done+' / '+(level+1);$('health').textContent='♥ '.repeat(hp)+'♡ '.repeat(3-hp)}
+function reset(){level=1;done=0;hp=3;car.x=32;car.y=32;car.a=0;car.inv=0;boost=0;cool=0;shots=[];particles=[];makeCity();spawn();newTarget();hud();$('msg').textContent='Find the yellow pizza marker!'}
+function puff(x,y,col,n=8){for(let i=0;i<n;i++)particles.push({x,y,vx:(Math.random()-.5)*90,vy:(Math.random()-.5)*90,t:.45,col})}
+function hit(){if(car.inv>0)return;hp--;car.inv=1.1;puff(car.x,car.y,'#f7d35b',12);hud();if(hp<=0){running=false;panel('GAME OVER!','You delivered '+done+' pizzas before the zombies caught you.');}else $('msg').textContent='ZOMBIE HIT! Keep driving!'}
+function panel(title,txt){$('panel').querySelector('h1').innerHTML=title;$('panel').querySelector('p').textContent=txt;$('start').textContent='PLAY AGAIN';$('overlay').classList.remove('hidden')}
+function update(dt){
+ if(!running)return;dt=Math.min(dt,.04);car.inv=Math.max(0,car.inv-dt);cool=Math.max(0,cool-dt);boost=Math.max(0,boost-dt);
+ if(keys.boost&&cool<=0){boost=.65;cool=2.1;keys.boost=false}
+ let dx=(keys.right?1:0)-(keys.left?1:0),dy=(keys.down?1:0)-(keys.up?1:0);
+ if(dx||dy){let l=Math.hypot(dx,dy);dx/=l;dy/=l;car.a=Math.atan2(dy,dx)}
+ const speed=(level<3?125:level<6?155:185)*(boost>0?1.85:1);
+ const nx=car.x+dx*speed*dt,ny=car.y+dy*speed*dt;
+ if(!blocked(nx,car.y,car.r))car.x=nx;if(!blocked(car.x,ny,car.r))car.y=ny;
+ car.x=Math.max(10,Math.min(world.w-10,car.x));car.y=Math.max(10,Math.min(world.h-10,car.y));
+ for(const z of zombies){
+  let vx=car.x-z.x,vy=car.y-z.y,d=Math.hypot(vx,vy)||1;z.a=Math.atan2(vy,vx);
+  if(d>20&&z.stun<=0){let zx=z.x+vx/d*(34+Math.min(level*4,38))*dt,zy=z.y+vy/d*(34+Math.min(level*4,38))*dt;if(!blocked(zx,zy,6)){z.x=zx;z.y=zy}}
+  z.stun=Math.max(0,z.stun-dt);z.cool-=dt;
+  if(z.cool<=0&&d<330){shots.push({x:z.x,y:z.y,vx:vx/d*(105+level*12),vy:vy/d*(105+level*12),t:2});z.cool=Math.max(.6,1.8-level*.1)+Math.random()*.3}
+  if(d<car.r+7)hit();
+ }
+ for(const s of shots){s.x+=s.vx*dt;s.y+=s.vy*dt;s.t-=dt;if(Math.hypot(s.x-car.x,s.y-car.y)<car.r+4){s.t=0;hit()}}
+ shots=shots.filter(s=>s.t>0);
+ if(Math.hypot(car.x-target.x,car.y-target.y)<22){done++;puff(target.x,target.y,'#ffe16a',18);if(done>=level+1){level++;done=0;hp=Math.min(3,hp+1);spawn();$('msg').textContent='LEVEL UP! New car unlocked — zombies upgraded!'}else{$('msg').textContent='DELIVERY COMPLETE! Find the next address.'}newTarget();hud()}
+ for(const p of particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.t-=dt}particles=particles.filter(p=>p.t>0);
+ cam.x=Math.max(0,Math.min(world.w-W,car.x-W/2));cam.y=Math.max(0,Math.min(world.h-H,car.y-H/2));
+}
+function rect(x,y,w,h,col){g.fillStyle=col;g.fillRect(Math.round(x),Math.round(y),w,h)}
+function drawZombie(z){
+ g.save();g.translate(Math.round(z.x),Math.round(z.y));g.rotate(z.a);
+ // coat and tiny legs
+ rect(-5,-2,10,10,'#e7e2d3');rect(-5,5,4,4,'#26302b');rect(2,5,4,4,'#26302b');
+ rect(-6,-9,12,9,'#087a35');rect(-5,-13,10,7,'#138d40');
+ // oversized pale eyes with red veins
+ rect(-7,-12,7,7,'#f3eee0');rect(1,-12,7,7,'#f3eee0');rect(-5,-10,4,4,'#111');rect(3,-10,4,4,'#111');rect(-4,-9,2,2,'#c52c24');rect(4,-9,2,2,'#c52c24');
+ rect(-6,-15,3,3,'#4b5050');rect(4,-15,3,3,'#4b5050');
+ rect(-2,0,4,5,'#a52e2a');rect(-1,0,2,3,'#eee');
+ g.restore();
+}
+function drawCar(){
+ g.save();g.translate(Math.round(car.x),Math.round(car.y));g.rotate(car.a);
+ rect(-9,-6,18,12,'#171b1e');rect(-7,-5,14,10,level<3?'#d49a2c':level<6?'#2f9ebc':'#d64b3e');
+ rect(-2,-4,7,8,'#a8d5d7');rect(6,-4,3,3,'#fff0a8');rect(6,1,3,3,'#fff0a8');
+ rect(-7,-8,4,2,'#111');rect(3,-8,4,2,'#111');rect(-7,6,4,2,'#111');rect(3,6,4,2,'#111');
+ rect(-5,-2,5,4,'#f5e6bd');rect(-4,-1,3,2,'#c34a2b');g.restore();
+}
+function draw(){
+ rect(0,0,W,H,'#54724d');g.save();g.translate(-Math.floor(cam.x),-Math.floor(cam.y));
+ // grassy tile texture
+ for(let y=0;y<world.h;y+=16)for(let x=0;x<world.w;x+=16)if((x*7+y*3)%11===0)rect(x,y,2,2,'#607e55');
+ // asphalt roads and sidewalks
+ for(let x=0;x<world.w;x+=block){rect(x,0,road,world.h,'#45494b');rect(x+road-5,0,5,world.h,'#b4aa8b')}
+ for(let y=0;y<world.h;y+=block){rect(0,y,world.w,road,'#45494b');rect(0,y+road-5,world.w,5,'#b4aa8b')}
+ // lane markings
+ for(let x=0;x<world.w;x+=block)for(let y=7;y<world.h;y+=34)rect(x+36,y,2,13,'#c5b978');
+ for(let y=0;y<world.h;y+=block)for(let x=7;x<world.w;x+=34)rect(x,y+36,13,2,'#c5b978');
+ // buildings with roofs, windows, signs
+ buildings.forEach((b,i)=>{
+  rect(b.x+4,b.y+5,b.w,b.h,'#29332d');rect(b.x,b.y,b.w,b.h,b.col);rect(b.x+4,b.y+4,b.w-8,7,'#c3b99a');
+  for(let xx=b.x+10;xx<b.x+b.w-10;xx+=19){rect(xx,b.y+18,8,9,'#385b65');rect(xx,b.y+b.h-20,8,9,'#385b65')}
+  rect(b.x+b.w/2-12,b.y+b.h/2-8,24,16,'#76634b');rect(b.x+b.w/2-9,b.y+b.h/2-5,18,10,'#a9a18a');
+  rect(b.x+9,b.y+10,Math.min(30,b.w-18),3,i%2?'#e0ad46':'#bb5544');
+ });
+ // target marker
+ const pulse=Math.floor(performance.now()/180)%2;rect(target.x-9,target.y-9,18,18,'#e3aa2e');rect(target.x-6,target.y-6,12,12,'#fff0a2');rect(target.x-4,target.y-4,8,8,'#c64a2b');
+ zombies.forEach(drawZombie);
+ shots.forEach(s=>{rect(s.x-2,s.y-2,5,5,'#ff583e');rect(s.x-1,s.y-1,2,2,'#ffe39b')});
+ particles.forEach(p=>rect(p.x,p.y,3,3,p.col));
+ if(car.inv<=0||Math.floor(performance.now()/90)%2===0)drawCar();
+ g.restore();
+ rect(W-105,H-10,95,4,'#20262a');rect(W-105,H-10,95*(cool<=0?1:1-cool/2.1),4,cool<=0?'#efc54e':'#8c9999');
+}
+function loop(t){let dt=(t-(loop.last||t))/1000;loop.last=t;update(dt);draw();requestAnimationFrame(loop)}
+function bind(id,k){const el=$(id),down=e=>{e.preventDefault();keys[k]=true;el.classList.add('active')},up=e=>{e.preventDefault();keys[k]=false;el.classList.remove('active')};el.addEventListener('pointerdown',down);['pointerup','pointercancel','pointerleave'].forEach(v=>el.addEventListener(v,up))}
+['up','down','left','right','boost'].forEach(k=>bind(k,k));
+const map={arrowup:'up',w:'up',arrowdown:'down',s:'down',arrowleft:'left',a:'left',arrowright:'right',d:'right',' ':'boost'};
+addEventListener('keydown',e=>{let k=e.key.toLowerCase();if(map[k]){keys[map[k]]=true;if(k===' ')e.preventDefault()}});
+addEventListener('keyup',e=>{let k=e.key.toLowerCase();if(map[k])keys[map[k]]=false});
+$('start').addEventListener('click',()=>{reset();running=true;$('overlay').classList.add('hidden')});
+makeCity();spawn();newTarget();requestAnimationFrame(loop);
+})();
+</script>
+</body></html>
